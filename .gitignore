@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# CivicPulse local files
+.venv-linux/
+data/
+*.duckdb
