@@ -154,17 +154,6 @@ def render_view(data, title, description, pending=False):
     d2.metric("Rejected Records", f"{len(rejects):,}")
     d3.metric("Filtered Records", f"{len(data):,}")
 
-    st.subheader("Ticket Details")
-    display_columns = [
-        "ticket_id", "created", "closed", "issue",
-        "area", "state", "via", "plan"
-    ]
-    display_columns = [c for c in display_columns if c in data.columns]
-    st.dataframe(
-        data[display_columns],
-        use_container_width=True,
-        hide_index=True
-    )
 
 
 tab_with, tab_without = st.tabs([
@@ -187,10 +176,6 @@ with tab_without:
         "after NOC log integration and client boundary-case approval.",
         pending=True
     )
-
-if not rejects.empty:
-    with st.expander("View rejected records"):
-        st.dataframe(rejects, use_container_width=True, hide_index=True)
 
 st.caption(
     "Both views currently use the same filters and unadjusted baseline. "
