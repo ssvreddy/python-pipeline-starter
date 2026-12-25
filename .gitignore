@@ -226,3 +226,9 @@ __marimo__/
 .venv-linux/
 data/
 *.duckdb
+
+# Local backup files
+app_backup_before_final.py
+load_with_rejects_backup.py
+load_with_rejects_backup2.py
+load_with_rejects_backup3.py
