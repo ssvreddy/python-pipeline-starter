@@ -1,5 +1,4 @@
 import streamlit as st
-import duckdb
 import pandas as pd
 
 st.set_page_config(
@@ -8,42 +7,47 @@ st.set_page_config(
     layout="wide"
 )
 
-DB_PATH = "tarang_test.duckdb"
+SUMMARY_PATH = "dashboard_summary.csv"
+REJECTED_RECORDS = 509
 
 
 @st.cache_data
 def load_data():
-    con = duckdb.connect(DB_PATH, read_only=True)
-    tickets = con.execute("SELECT * FROM loaded_tickets").df()
-    rejects = con.execute("SELECT * FROM rejects").df()
-    con.close()
-    return tickets, rejects
+    return pd.read_csv(SUMMARY_PATH)
 
 
 st.title("CivicPulse – Service Analytics Dashboard")
 st.caption("Tarang Broadband Private Limited | Phase 1")
 
 try:
-    tickets, rejects = load_data()
+    summary = load_data()
 except Exception as exc:
-    st.error(f"Could not load project database: {exc}")
+    st.error(f"Could not load dashboard summary: {exc}")
     st.stop()
 
-if tickets.empty:
-    st.warning("No ticket records found.")
+if summary.empty:
+    st.warning("No summary records found.")
     st.stop()
 
-tickets["created"] = pd.to_datetime(tickets["created"], errors="coerce")
-tickets["state_clean"] = tickets["state"].fillna("").str.strip().str.upper()
-tickets["issue_clean"] = tickets["issue"].fillna("Unknown").str.strip().str.upper()
-tickets["area_clean"] = tickets["area"].fillna("").str.strip().str.upper()
-tickets.loc[tickets["area_clean"] == "", "area_clean"] = "UNALLOCATED"
+required_columns = {
+    "month", "area_clean", "issue_clean", "state_clean", "ticket_count"
+}
+
+if not required_columns.issubset(summary.columns):
+    st.error("The dashboard summary file has an unexpected structure.")
+    st.stop()
+
+summary["ticket_count"] = pd.to_numeric(
+    summary["ticket_count"], errors="coerce"
+).fillna(0).astype(int)
+
+total_loaded = int(summary["ticket_count"].sum())
 
 st.sidebar.header("Dashboard Filters")
 
-months = sorted(tickets["created"].dropna().dt.strftime("%Y-%m").unique())
-areas = sorted(tickets["area_clean"].unique())
-issues = sorted(tickets["issue_clean"].unique())
+months = sorted(summary["month"].dropna().unique())
+areas = sorted(summary["area_clean"].dropna().unique())
+issues = sorted(summary["issue_clean"].dropna().unique())
 
 selected_months = st.sidebar.multiselect(
     "Created month", months, default=months
@@ -59,10 +63,10 @@ effective_months = selected_months if selected_months else months
 effective_areas = selected_areas if selected_areas else areas
 effective_issues = selected_issues if selected_issues else issues
 
-filtered = tickets[
-    tickets["created"].dt.strftime("%Y-%m").isin(effective_months)
-    & tickets["area_clean"].isin(effective_areas)
-    & tickets["issue_clean"].isin(effective_issues)
+filtered = summary[
+    summary["month"].isin(effective_months)
+    & summary["area_clean"].isin(effective_areas)
+    & summary["issue_clean"].isin(effective_issues)
 ].copy()
 
 
@@ -83,11 +87,16 @@ def render_view(data, title, description, pending=False):
             "tickets that may fall within outage periods."
         )
 
-    total = len(data)
-    resolved = (data["state_clean"] == "RESOLVED").sum()
-    closed = (data["state_clean"] == "CLOSED").sum()
-    opened = (data["state_clean"] == "OPEN").sum()
-    awaiting = (data["state_clean"] == "AWAITING CUSTOMER").sum()
+    total = int(data["ticket_count"].sum())
+
+    status_counts = (
+        data.groupby("state_clean")["ticket_count"].sum()
+    )
+
+    resolved = int(status_counts.get("RESOLVED", 0))
+    closed = int(status_counts.get("CLOSED", 0))
+    opened = int(status_counts.get("OPEN", 0))
+    awaiting = int(status_counts.get("AWAITING CUSTOMER", 0))
 
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Total Tickets", f"{total:,}")
@@ -102,22 +111,21 @@ def render_view(data, title, description, pending=False):
     with left:
         st.subheader("Monthly Ticket Trend")
         monthly = (
-            data.dropna(subset=["created"])
-            .assign(month=lambda x: x["created"].dt.strftime("%Y-%m"))
-            .groupby("month")
-            .size()
-            .reset_index(name="tickets")
-            .sort_values("month")
+            data.groupby("month")["ticket_count"]
+            .sum()
+            .sort_index()
         )
         if not monthly.empty:
-            st.bar_chart(monthly.set_index("month"))
+            st.bar_chart(monthly)
         else:
             st.info("No monthly data for the selected filters.")
 
     with right:
         st.subheader("Issue Category Distribution")
-        issue_data = data.groupby("issue_clean").size().sort_values(
-            ascending=False
+        issue_data = (
+            data.groupby("issue_clean")["ticket_count"]
+            .sum()
+            .sort_values(ascending=False)
         )
         if not issue_data.empty:
             st.bar_chart(issue_data)
@@ -129,8 +137,10 @@ def render_view(data, title, description, pending=False):
 
     with left:
         st.subheader("Area-wise Ticket Distribution")
-        area_data = data.groupby("area_clean").size().sort_values(
-            ascending=False
+        area_data = (
+            data.groupby("area_clean")["ticket_count"]
+            .sum()
+            .sort_values(ascending=False)
         )
         if not area_data.empty:
             st.bar_chart(area_data)
@@ -139,8 +149,10 @@ def render_view(data, title, description, pending=False):
 
     with right:
         st.subheader("Ticket Status Distribution")
-        status_data = data.groupby("state_clean").size().sort_values(
-            ascending=False
+        status_data = (
+            data.groupby("state_clean")["ticket_count"]
+            .sum()
+            .sort_values(ascending=False)
         )
         if not status_data.empty:
             st.bar_chart(status_data)
@@ -150,10 +162,9 @@ def render_view(data, title, description, pending=False):
     st.divider()
     st.subheader("Data Quality Summary")
     d1, d2, d3 = st.columns(3)
-    d1.metric("Loaded Records", f"{len(tickets):,}")
-    d2.metric("Rejected Records", f"{len(rejects):,}")
-    d3.metric("Filtered Records", f"{len(data):,}")
-
+    d1.metric("Loaded Records", f"{total_loaded:,}")
+    d2.metric("Rejected Records", f"{REJECTED_RECORDS:,}")
+    d3.metric("Filtered Records", f"{total:,}")
 
 
 tab_with, tab_without = st.tabs([
@@ -181,5 +192,5 @@ st.caption(
     "Both views currently use the same filters and unadjusted baseline. "
     "The outage-excluded view is not yet calculated. Four outage-related "
     "items remain open pending the NOC log and client decisions. "
-    "Raw source records are not modified."
+    "The dashboard uses aggregated data; raw source records are not modified."
 )
